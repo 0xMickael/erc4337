@@ -1,162 +1,77 @@
-# ERC-4337 Account Abstraction — from scratch
+# erc4337
 
-> The three ERC-4337 components — **smart account**, **paymaster**, and a **minimal bundler** —
-> implemented from scratch (no SDK) to understand account abstraction end to end. **V3** adds
-> **passkeys**: tap a button, approve Face ID / Touch ID / Windows Hello, and a real gasless
-> transaction happens on Sepolia — no wallet extension, no seed phrase, no gas. The account even
-> **deploys itself** on first use.
+An Ethereum account that you use with a passkey (Face ID, Touch ID or Windows Hello) instead of a crypto wallet, on the Sepolia test network. The smart account, the paymaster that pays its fees and the bundler that submits its operations are written from scratch, without an account abstraction SDK.
 
-**Status:** V3 — shipped, deployed + verified on Sepolia, and **hosted live**.
+**Live demo: [erc4337.onrender.com](https://erc4337.onrender.com)**
 
-## ▶ Live demo
+An ordinary Ethereum account is a private key: it signs each transaction itself and pays the fees in ETH. [ERC-4337](https://eips.ethereum.org/EIPS/eip-4337) turns the account into a smart contract. The contract decides what counts as a valid signature, and someone else can submit the transaction and pay for it.
 
-**[erc4337.onrender.com](https://erc4337.onrender.com)** — open it, tap *Increment the counter*, and
-approve your device's biometric prompt. The **first** tap registers a passkey and prompts twice
-(register, then sign); later taps prompt once. You sign **no Ethereum transaction**, install **no
-wallet**, and pay **no gas** — that is the whole point of ERC-4337 account abstraction.
+I built this project in the summer of 2026 to understand account abstraction from the inside. SDKs such as permissionless.js and providers such as Pimlico or Alchemy reduce it to a few calls, and hide the parts I wanted to see: what a bundler actually does, who pays the gas and how they are paid back, and how much freedom an account really has over its own signature. So I wrote each piece myself, and changed one thing per version: how the account recognizes its owner. It is a learning project on a test network, not a wallet: the paymaster pays for anyone, and the bundler handles one operation at a time.
 
-> Needs a device with a passkey authenticator (Face ID, Touch ID, Windows Hello, or a security
-> key). Works in every major desktop browser; **on iPhone/iPad it only works in Safari**.
-> Hosted on Render's free tier — the first visit may take ~30-50s to wake the server.
+## What it does
 
-## What this is
+- **A passkey instead of a wallet.** The first click creates a passkey on the device, and each action is a signature approved with a fingerprint, a face or a PIN. The private key never leaves the device; the account stores only the public key.
+- **No fees for the visitor.** A paymaster contract pays the gas from a deposit, and the bundler submits the transaction. The visitor needs no ETH and signs no Ethereum transaction.
+- **An account that deploys itself.** Its address is known before it exists. The first action deploys the account and runs in the same transaction.
+- **Three ways to sign, one account contract.** A shared base contract runs the ERC-4337 lifecycle and leaves only the signature check to each version: a private key (v1), a key derived from answers to secret questions (v2), a passkey (v3). All three are deployed on Sepolia; the live site runs v3.
 
-A from-scratch implementation of [ERC-4337](https://eips.ethereum.org/EIPS/eip-4337) — no SDK
-(Pimlico, Alchemy, permissionless.js…): every piece built by hand to understand how account
-abstraction actually works. The core idea: **your account is a smart contract that decides what
-a valid signature is**. Each version of this project swaps that auth scheme, and nothing else:
+The action itself is deliberately trivial: it adds one to a shared counter.
 
-- **V1** — a classic **ECDSA** private key (you *hold* a key)
-- **V2** — **secret questions** (you *know* the answers)
-- **V3** (current) — **passkeys**: your device's biometrics sign, via WebAuthn P-256 (you *are*
-  the key — no wallet, no seed phrase)
+Left out on purpose: gas estimation, the validation rules that protect a public mempool (ERC-7562), several operations per transaction, key rotation and recovery, and any limit on what the paymaster pays for. [docs/limitations.md](docs/limitations.md) explains each one.
 
-The only piece not written here is the **EntryPoint** — the canonical contract deployed by the
-Ethereum Foundation, which orchestrates everything.
+## How it works
 
-## How the demo works
-
-One tap = one `UserOperation`: your **passkey** signs it (the private key never leaves your
-device), the **bundler** wraps it into a single real Ethereum transaction, the **EntryPoint**
-verifies the P-256 signature on-chain and runs the action, and the **Paymaster** pays the gas.
-On the very first tap, that same transaction also **deploys your smart account** (CREATE2
-factory) — the account doesn't exist until you use it.
-
-You never sign an Ethereum transaction and never touch ETH. Full flow:
-[docs/architecture.md](docs/architecture.md) · passkeys deep dive:
-[docs/v3-passkeys-factory.md](docs/v3-passkeys-factory.md).
-
-## Contracts
-
-One abstract `BaseAccount` owns the whole ERC-4337 lifecycle; each version only swaps the
-signature check:
-
-```
-BaseAccount (abstract)          the ERC-4337 lifecycle  +  one hook: _validateSignature
- ├─ SmartAccount (V1)           ECDSA — a classic private key
- ├─ SecretQuestionAccount (V2)  ECDSA — key derived from secret answers
- └─ PasskeyAccount (V3)         WebAuthn P-256 — the device's authenticator signs
-
-AccountFactory (V3)             CREATE2 — deploys accounts inside their first UserOp
+```text
+  browser                     bundler (Node)                 Sepolia
+  ───────                     ──────────────                 ───────
+  build the operation,  ───▶  simulate it, then send   ───▶  EntryPoint (canonical, v0.8)
+  sign it with the            handleOps and pay the gas       ├─▶ AccountFactory   deploys the account, first use only
+  passkey                                                     ├─▶ PasskeyAccount   checks the signature, calls the Counter
+                                                              └─▶ Paymaster        agrees to pay; its deposit repays the bundler
 ```
 
-## Tech stack
+The visitor signs a *UserOperation*, a description of the action, not an Ethereum transaction. The bundler wraps it in a real transaction to the EntryPoint, signed and paid with its own key. The EntryPoint checks the signature with the account and the payment with the paymaster, runs the action, then repays the bundler from the paymaster's deposit. It is the only contract not written here: every ERC-4337 account on the network shares this one.
 
-- **Solidity + Foundry** — contracts, tests, deployment
-- **TypeScript + Node.js + [viem](https://viem.sh)** — bundler + counterfactual UserOp flow
-- **React + Vite** — frontend (single fused passkey button)
-- **OpenZeppelin** — `WebAuthn` + `P256` (V3), ECDSA (V1/V2), Create2
-- **[@noble/curves](https://github.com/paulmillr/noble-curves)** — off-chain DER/low-s parsing
-- **WebAuthn** (`navigator.credentials`) — passkey registration & signing
-- **Sepolia** testnet · **Render** hosting
+The contracts use Solidity and Foundry, with OpenZeppelin's WebAuthn and P256 libraries for the passkey check. The bundler is a small Node and TypeScript server built on viem, and it also serves the React front end. It runs on Render's free tier, which sleeps when idle, so the first visit can take up to a minute. [docs/architecture.md](docs/architecture.md) follows one operation step by step.
 
-## Project structure
+## Try it
 
-```
-contracts/   Foundry — BaseAccount, SmartAccount, SecretQuestionAccount, PasskeyAccount, AccountFactory, Paymaster, Counter, tests
-bundler/     Node.js — JSON-RPC bundler (/rpc) + serves the frontend build
-frontend/    React + Vite — passkey wallet (single fused button) + WebAuthn library
-docs/        Architecture & technical documentation
-render.yaml  Single-service hosting (bundler serves the frontend)
-Makefile     Common commands (build, test, deploy-v3, vector, bundler, front)
+On the [live site](https://erc4337.onrender.com), click **Create your passkey & start** and approve your device's prompt. The first time, it asks twice: once to create the passkey, once to sign. After that, **Increment the counter** asks once. Each run links to its transaction on Etherscan.
+
+You need a device that supports passkeys, or a phone or security key to sign with. On iPhone and iPad, the demo was tested in Safari. The page remembers the passkey in the browser that created it, so another browser or device gets a new account.
+
+To run the tests (requires [Foundry](https://getfoundry.sh)):
+
+```sh
+git clone --recurse-submodules https://github.com/0xMickael/erc4337
+cd erc4337/contracts && forge test
 ```
 
-## Getting started
+## Tests
 
-Prerequisites: [Foundry](https://book.getfoundry.sh/), Node.js ≥ 18.
+53 Foundry tests. 49 run on a local EVM and cover the three accounts, the factory and the paymaster, including the rule that a bad signature must return a failure code and never revert. The other 4 run on a fork of Sepolia: they send operations through the real EntryPoint and check a passkey signature with the network's P-256 precompile. Foundry cannot produce a P-256 signature, so one WebAuthn signature was generated once and is checked on both sides: by the contracts, and by 7 Vitest tests of the browser code. See [docs/testing.md](docs/testing.md).
 
-```bash
-git clone --recursive https://github.com/TheBossMickael/erc4337.git   # forge-std + OpenZeppelin are git submodules
-cd erc4337
+## What I learned
 
-make install     # submodules + bundler & frontend dependencies
-make build       # compile the contracts
-make test        # Solidity unit tests (local EVM)
-make test-fork SEPOLIA_RPC_URL="<your RPC>"   # integration test vs the real EntryPoint (+ P-256 precompile)
-```
-
-## Testing
-
-- **Solidity unit tests** (local EVM): validation, access control, execution, paymaster, factory —
-  every account version.
-- **Fork tests** against the **real** EntryPoint v0.8 (and V3's P-256 precompile) on a Sepolia fork.
-- **Locked WebAuthn vector**, asserted on both sides (Solidity + TS) — Foundry cannot sign P-256,
-  so the vector is generated once (`make vector`); if the signature format drifts, both worlds break.
-- **Frontend Vitest**: the WebAuthn parsing/encoding helpers.
-
-## Deployed on Sepolia
-
-### V3 (current)
-
-| Contract | Address (verified on Etherscan) |
-|---|---|
-| AccountFactory | [`0x28d7…Ac1a`](https://sepolia.etherscan.io/address/0x28d7291A4D81A2372b923b2aCb87B3e93C84Ac1a) |
-| Paymaster | [`0x93ba…d314`](https://sepolia.etherscan.io/address/0x93ba5Cec8f2E500FF54d007c98AE53eEd7a1d314) |
-| Counter | [`0x3921…b48d`](https://sepolia.etherscan.io/address/0x3921D645a40d7e1E155d7f58207193976EbAb48d) |
-
-PasskeyAccounts are **counterfactual** — each is created lazily inside its owner's first UserOp, so
-there is no single "demo account" address (one passkey = one account).
-
-### V2 — auth by knowledge
-
-| Contract | Address (verified on Etherscan) |
-|---|---|
-| SecretQuestionAccount (demo) | [`0xE4c8…324C`](https://sepolia.etherscan.io/address/0xE4c8C009A84E1d279fd5b0e4fB597374d332324C) |
-| Paymaster | [`0x73B4…C57D`](https://sepolia.etherscan.io/address/0x73B4f9E64A36a82bcCbAE8c44a098446c444C57D) |
-| Counter | [`0xb73D…5F1D`](https://sepolia.etherscan.io/address/0xb73D44DeaceAdCBf060A11c9f5A22AE9dccb5F1D) |
-
-### V1 — single-owner ECDSA
-
-| Contract | Address (verified on Etherscan) |
-|---|---|
-| SmartAccount | [`0x6f12…Aa87`](https://sepolia.etherscan.io/address/0x6f129556388aA38C1a627ce857c6553F0873Aa87) |
-| Paymaster | [`0x317E…9e2c`](https://sepolia.etherscan.io/address/0x317Eda62C69fbE81ed45aC503a06966244239e2c) |
-| Counter | [`0x12dF…d81d`](https://sepolia.etherscan.io/address/0x12dF2717B653E9ad32a0d476998D82CBA378d81d) |
-
-## Hosting
-
-Hosted live on **Render** as a single web service — [erc4337.onrender.com](https://erc4337.onrender.com).
-Config: [render.yaml](render.yaml). WebAuthn requires HTTPS, which the Render URL provides.
+- **A wrong signature fails silently.** An account must answer a bad signature with a failure code, not a revert, so every disagreement between the browser and the contract surfaces as the same `AA24 signature error`. One example: ABI-encoding the WebAuthn fields as a struct adds a 32-byte offset in front, and OpenZeppelin's decoder then rejects every signature. A signature fixed in both the Solidity and the TypeScript tests is what keeps the two sides in agreement.
+- **A relay that pays for gas must refuse bad operations for free.** In v2, a wrong answer to the secret questions gives a well-formed operation with an invalid signature. Sent as is, it reverts on-chain and the bundler pays for it, so anyone could drain the bundler by typing wrong answers. The bundler now simulates each operation with an `eth_call`, which costs nothing, and sends only those that pass.
+- **The bundler's own key is shared state.** Every transaction the bundler sends is signed by one key, whose nonce is read at sending time. Two requests arriving together would read the same nonce, and one of the two transactions would fail. The bundler now sends one transaction at a time, which limits it to about one operation per block. A production bundler packs many operations into each transaction instead.
 
 ## Documentation
 
-Recommended reading order — each builds on the previous one:
+| Document | Content |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | One operation from the browser to the chain, who pays the gas, the contracts, the bundler, hosting and deployed addresses |
+| [docs/decisions.md](docs/decisions.md) | Each design decision, the alternatives considered and why |
+| [docs/testing.md](docs/testing.md) | The test suites, the shared WebAuthn signature, and what is only checked by hand |
+| [docs/limitations.md](docs/limitations.md) | What the project simplifies, and what a production version would need instead |
 
-1. [Architecture](docs/architecture.md) — the full path of a transaction, who pays the gas
-2. [Contracts](docs/contracts.md) — BaseAccount, the account hierarchy, signature convention
-3. [Bundler](docs/bundler.md) — JSON-RPC server, simulation, userOpHash, serialized submission
-4. [V3 — passkeys + factory](docs/v3-passkeys-factory.md) — WebAuthn/P-256, counterfactual deployment
-5. [Limitations](docs/limitations.md) — deliberate simplifications (V1, V2 & V3)
+Each version is tagged: `v1.0.0`, `v2.0.0` and `v3.0.0`. The v2 front end and its write-up are at [`v2.0.0`](https://github.com/0xMickael/erc4337/blob/v2.0.0/docs/v2-auth-by-knowledge.md).
 
-V2's write-up (key derivation from secret answers) lives with its release, at tag
-[`v2.0.0`](https://github.com/TheBossMickael/erc4337/blob/v2.0.0/docs/v2-auth-by-knowledge.md).
+## Feedback
 
-## Roadmap
-
-- **V1** — ECDSA validation, gasless via paymaster, minimal bundler ✅
-- **V2** — auth by knowledge (secret questions), React frontend, deployed + hosted ✅
-- **V3** (current) — passkeys / WebAuthn (P-256) + counterfactual factory, **deployed + hosted** ✅
+This is a learning project on a test network, and it has not been audited. If you have a question, spot an error, or would design something differently, please [open an issue](https://github.com/0xMickael/erc4337/issues).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

@@ -1,68 +1,77 @@
-# Limitations — deliberate simplifications (V1, V2 & V3)
+# Limitations
 
-> These choices are **intentional** (pedagogical project, testnet, no real funds). They are NOT
-> bugs. This document exists so they are not mistaken for errors, and says what a production
-> version would fix. The **bundler** and **paymaster** are shared across V1/V2/V3; the *account*
-> (what differs per version) is covered in [contracts.md](contracts.md) and
-> [v3-passkeys-factory.md](v3-passkeys-factory.md) (V2's write-up lives at tag
-> [`v2.0.0`](https://github.com/TheBossMickael/erc4337/blob/v2.0.0/docs/v2-auth-by-knowledge.md)).
->
-> Severity legend: 🔴 pitfall to get right (not really a "limitation") · 🟠 structural
-> simplification with real consequences · 🟡 moderate, worth knowing · 🟢 minor / cosmetic.
+What the project simplifies on purpose, and what a production version would
+need instead. It runs on a test network with no real funds, and it has not
+been audited. The reasons behind each choice are in
+[decisions.md](decisions.md).
 
-### 🔴 a. Signed hash — the #1 source of bugs (a pitfall, not a limitation)
-Absolute invariant: **what the client signs == what `validateUserOp` expects**. Safeguard in
-place: the client always fetches the canonical hash via `getUserOpHash`, then signs it
-(`personal_sign` in V1/V2, WebAuthn challenge in V3). Symptom if it breaks: `validateUserOp`
-always returns `1` and `handleOps` reverts with `AA24 signature error`.
+## Bundler
 
-### 🟢 b. No factory (CREATE2) — RESOLVED in V3
-In V1/V2 the account had to be deployed **before** any UserOp (V1 by script, V2 via a `/deploy`
-endpoint). V3's `AccountFactory` closed this: the address is known in advance and the deployment
-rides in the first UserOp's `initCode` — which also removed `/deploy` and the server-side
-deployer key. See [v3-passkeys-factory.md](v3-passkeys-factory.md).
+- **No gas estimation.** The front end sets fixed, generous limits: 2,000,000
+  gas for validation on first use, 500,000 afterwards, 300,000 for the call.
+  Unused gas is refunded, but an unusually expensive operation would fail. A
+  production bundler offers `eth_estimateUserOperationGas`.
+- **No ERC-7562 rules.** A public bundler restricts what validation code may
+  do, such as which opcodes and storage it may touch, so that an operation
+  that passes simulation cannot fail later because the chain changed. This
+  bundler only simulates ([D9]); it has no shared mempool to protect.
+- **One operation per transaction, one transaction at a time.** That means
+  about one operation per block. The queue is unbounded and lives in one
+  process: two bundler instances would race for the same nonce again
+  ([D10]). A production bundler packs operations together and manages its
+  nonces explicitly.
+- **A partial JSON-RPC API.** Only `eth_sendUserOperation`,
+  `eth_supportedEntryPoints` and `eth_chainId` exist. `eth_sendUserOperation`
+  answers once the transaction is mined and also returns its hash, whereas
+  the standard method returns the operation hash at once and lets the client
+  poll `eth_getUserOperationReceipt`. An ERC-4337 client library would not
+  work with it unchanged.
+- **Hand-written packing.** `accountGasLimits`, `gasFees` and
+  `paymasterAndData` each pack several values, and the code packs them by
+  hand. A mistake there produces an operation the EntryPoint rejects, not an
+  error when building it.
 
-### 🟠 c. Funding = revert risk
-The EntryPoint requires the deposit (Paymaster or account) to cover the **max** cost of the
-bundle. Safeguard: large deposit + generous gas limits. Symptom if insufficient: `handleOps`
-reverts (`AA31 paymaster deposit too low`).
+## Contracts
 
-### 🟡 d. No gas estimation
-No `eth_estimateUserOperationGas`: the client hardcodes generous limits. We "overpay" on the
-limit (the surplus is refunded), but an unusually expensive UserOp could fail for lack of limit.
+- **The paymaster pays for anything.** Anyone can spend its deposit by
+  sending operations ([D8]). On 2026-12-02 the v3 paymaster had 0.115 Sepolia
+  ETH left of the 0.15 deposited. A production paymaster would require a
+  sponsor's signature, limit the calls it pays for, apply a quota, or charge
+  the user in a token.
+- **No rotation, no recovery.** The owner, the signer and the public key are
+  immutable in every version: losing the key, the answers or the passkey
+  means losing the account. A production account would let a validated
+  operation change its key, and add a recovery path such as a second passkey
+  or a guardian.
+- **v2's answers are a weak key.** A fast hash of low-entropy answers, behind
+  a public address, can be guessed offline; the demo even published its
+  answers ([D5]).
+- **No upgrades.** Accounts are full contracts, not proxies ([D7]). A fix
+  means new accounts at new addresses.
 
-### 🟡 e. No ERC-7562 rules (mempool validation)
-Real bundlers enforce opcode rules during validation to protect a **public** mempool from DoS.
-Ours performs none of them. The `eth_call` **dry-run** before submission ([bundler.md](bundler.md))
-does catch any op that would revert — so no gas is ever wasted on one — but that is not
-opcode-level validation.
+## Front end and hosting
 
-### 🟢 f. Hand-rolled binary packing
-`accountGasLimits`, `gasFees`, `paymasterAndData` are bit-packed by hand. Encapsulated in tested
-helpers, but a mistake here is silent (no compile error).
+- **One browser, one account.** The page remembers its passkey in
+  `localStorage` only ([D11]). Clearing the site's data or switching browser
+  or device gives a new account, and there is no way to reach the old one
+  from the page.
+- **Tied to one domain.** Passkeys belong to `erc4337.onrender.com`. Moving
+  the site would leave every existing passkey, and its account, behind.
+- **Browser support.** Signing needs an authenticator: the device's own, a
+  phone or a security key. On iPhone and iPad the demo was tested in Safari
+  only. On iOS 26.2, `isUserVerifyingPlatformAuthenticatorAvailable()`
+  wrongly returned false in Chrome, Firefox and Edge, so the page now asks
+  `getClientCapabilities()` first before showing its "no authenticator"
+  hint. The hint never blocks the button.
+- **Free hosting.** Render's free tier sleeps when idle, so the first visit
+  waits about 30 seconds. The demo keeps working only while the bundler's
+  key holds Sepolia ETH and the paymaster's deposit is topped up. Sepolia
+  itself will be retired one day, and the demo would then need a redeploy
+  on another network.
 
-### 🟢 g. Unconditional Paymaster
-Sponsors **everything**, no filter, empty context (so `postOp` never runs) → in production anyone
-could drain the deposit. A real version would filter: whitelist, off-chain sponsor signature,
-quota, or ERC-20 payment reconciled in `postOp`.
-
-### 🟠 h. One browser = one account (V3 passkeys)
-The passkey↔account mapping lives in `localStorage` only (no backend store — Render's free tier
-has an ephemeral filesystem). A passkey is bound to its device/browser: clearing storage or
-switching devices = a new counterfactual account; and there is no shared demo account like V2 —
-every visitor registers a real passkey.
-
-### 🟡 i. One UserOp at a time
-One op per bundle (no aggregation), submitted **synchronously** (the HTTP response waits for the
-receipt) and **serialized** — an in-process queue in `bundler/src/handler.ts`, because two
-concurrent ops would race for the bundler EOA's tx nonce and one tx would fail. Consequences:
-one op per ~block, an unbounded queue, and a guarantee that only covers a single bundler process.
-A production bundler batches ops, manages its nonces explicitly, and responds before inclusion.
-
-### 🟢 j. Immutable authority
-No owner/signer/pubkey rotation and no social recovery, in any version: losing the key / the
-answers / the passkey device means losing the account.
-
-## Shipped in V3
-WebAuthn passkeys (P-256, `PasskeyAccount`) · factory + `initCode` (closes 🟢 b) · serialized
-bundler submission (🟡 i). Details: [v3-passkeys-factory.md](v3-passkeys-factory.md).
+[D5]: decisions.md#d5--v2-a-key-derived-from-answers-to-secret-questions
+[D7]: decisions.md#d7--accounts-deploy-themselves-through-a-create2-factory-v3
+[D8]: decisions.md#d8--a-paymaster-that-pays-for-everything
+[D9]: decisions.md#d9--the-bundler-simulates-every-operation-before-sending-it
+[D10]: decisions.md#d10--one-transaction-in-flight-at-a-time
+[D11]: decisions.md#d11--the-browser-remembers-its-passkey-in-localstorage
