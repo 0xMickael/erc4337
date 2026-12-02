@@ -98,16 +98,24 @@ export function encodeWebAuthnSignature(a: {
 /* ────────────────────────────── BROWSER CEREMONIES ────────────────────────────── */
 
 /**
- * Best-effort check for a usable platform authenticator (Face ID / Touch ID / Windows Hello).
- * Returns false when the WebAuthn API is absent OR no platform authenticator is exposed to this
- * browser — notably third-party browsers on iOS (Chrome/Firefox/Edge), where Apple restricts passkey
- * access to Safari. Used only to surface a friendly hint; it never blocks the flow (a roaming
- * security key would report false yet still work), so the button stays enabled regardless.
+ * Best-effort check for a built-in authenticator (Face ID / Touch ID / Windows Hello).
+ * Used only to show a hint: it never blocks the flow, since a phone or a security key can still
+ * sign when the browser reports false, so the button stays enabled regardless.
+ *
+ * `getClientCapabilities()` is preferred where it exists. On iOS 26.2, the older
+ * `isUserVerifyingPlatformAuthenticatorAvailable()` returned false in WKWebView-based browsers
+ * (Chrome, Firefox, Edge) even though passkeys worked there.
  */
 export async function isPlatformAuthenticatorAvailable(): Promise<boolean> {
   if (typeof window === 'undefined' || !window.PublicKeyCredential) return false;
+  const pkc = window.PublicKeyCredential;
   try {
-    return await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    if (typeof pkc.getClientCapabilities === 'function') {
+      const caps = await pkc.getClientCapabilities();
+      const builtIn = caps.userVerifyingPlatformAuthenticator;
+      if (typeof builtIn === 'boolean') return builtIn;
+    }
+    return await pkc.isUserVerifyingPlatformAuthenticatorAvailable();
   } catch {
     return false;
   }

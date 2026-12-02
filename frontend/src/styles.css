@@ -36,6 +36,16 @@ h1 {
   margin: 0 0 0.2rem;
 }
 
+/* Small context line above the title (ERC-4337 demo · Sepolia test network). */
+.eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .tagline {
   color: var(--muted);
   margin: 0 0 1.25rem;
@@ -247,9 +257,26 @@ button:disabled {
   margin: 0 0 1rem;
 }
 
+/* Neutral information (not a warning): same box as .info, in the accent's soft tone. */
+.note {
+  background: var(--accent-soft);
+  border: 1px solid #d6e2fb;
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.88rem;
+  margin: 0 0 1rem;
+}
+
 .error {
   color: var(--error);
   font-weight: 500;
+  word-break: break-word;
+}
+
+/* The raw error under the friendly one, so a failure on a given browser can be reported. */
+.error-detail {
+  margin-top: -0.5rem;
   word-break: break-word;
 }
 

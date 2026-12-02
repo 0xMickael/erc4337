@@ -11,7 +11,7 @@ export function friendlyError(raw: string): string {
     return 'The Paymaster is out of funds — top up its deposit and retry.';
   }
   if (/NotAllowed|cancel|timed? ?out|permission/i.test(raw)) {
-    return 'Passkey prompt cancelled, timed out, or blocked by this browser. On iPhone/iPad, open this page in Safari — other iOS browsers can\'t use passkeys.';
+    return 'The passkey prompt was cancelled, timed out, or refused by the browser. Try again, or try another browser.';
   }
   if (/Failed to fetch|NetworkError|ECONNREFUSED/i.test(raw)) {
     return 'Cannot reach the bundler — is it running?';

@@ -7,6 +7,7 @@ import { isPlatformAuthenticatorAvailable, type Passkey } from './lib/webauthn';
 import { friendlyError } from './lib/errors';
 
 const STORAGE_KEY = 'erc4337.v3.passkey';
+const REPO_URL = 'https://github.com/0xMickael/erc4337';
 
 function loadPasskey(): Passkey | null {
   const raw = localStorage.getItem(STORAGE_KEY);
@@ -29,7 +30,7 @@ type Status =
   | { kind: 'idle' }
   | { kind: 'running' }
   | { kind: 'done'; outcome: IncrementOutcome }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string; detail: string };
 
 function AppMain() {
   const [passkey, setPasskey] = useState<Passkey | null>(() => loadPasskey());
@@ -87,7 +88,7 @@ function AppMain() {
       setStatus({ kind: 'done', outcome });
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
-      setStatus({ kind: 'error', message: friendlyError(raw) });
+      setStatus({ kind: 'error', message: friendlyError(raw), detail: raw });
     }
   }
 
@@ -101,10 +102,11 @@ function AppMain() {
   return (
     <main className="app">
       <header>
-        <h1>🔑 Passkey Wallet</h1>
+        <p className="eyebrow">ERC-4337 demo · Sepolia test network</p>
+        <h1>Passkey Wallet</h1>
         <p className="tagline">
-          Tap once and your device signs with Face ID / Touch ID / Windows Hello. A real transaction
-          happens on Ethereum — and you never open a wallet.
+          Your device signs with Face ID, Touch ID or Windows Hello, and a real transaction happens
+          on Ethereum. You never open a wallet.
         </p>
         <p className="valueprops">
           <span className="badge">No wallet</span>
@@ -129,14 +131,18 @@ function AppMain() {
               + <code>initCode</code>) — no separate step.
             </li>
             <li>
-              → A real Sepolia transaction, with <strong>no wallet extension, no seed phrase, no
-              gas</strong>. That's ERC-4337 account abstraction with WebAuthn.
+              The result is a real Sepolia transaction, with no wallet extension, no seed phrase and
+              no gas.
             </li>
           </ol>
           <p className="muted small">
             Your on-chain account (a <code>PasskeyAccount</code>) stores only your passkey's public key
-            (x, y). One browser = one account: passkeys are bound to this device, so there is no shared
-            demo account and no cross-device sync. Details in the project README.
+            (x, y). The page remembers your passkey in this browser only: another browser or device
+            gets a new account. The code and documentation are{' '}
+            <a href={REPO_URL} target="_blank" rel="noreferrer">
+              on GitHub
+            </a>
+            .
           </p>
         </details>
       </header>
@@ -144,8 +150,8 @@ function AppMain() {
       <section className="card">
         {authAvailable === false && (
           <p className="info">
-            ⚠️ No passkey authenticator detected in this browser. On iPhone/iPad, open this page in{' '}
-            <strong>Safari</strong> — other iOS browsers can't use passkeys.
+            This browser reports no built-in passkey authenticator. When the prompt opens, you can
+            still use a phone or a security key.
           </p>
         )}
 
@@ -166,9 +172,9 @@ function AppMain() {
         )}
 
         {!passkey && (
-          <p className="info">
-            Your first tap asks for your biometrics <strong>twice</strong>: once to create the passkey,
-            once to sign. After that, a single prompt per run.
+          <p className="note">
+            The first time, your device asks twice: once to create the passkey, once to sign. After
+            that, once per run.
           </p>
         )}
 
@@ -191,21 +197,31 @@ function AppMain() {
           </p>
         )}
 
-        {status.kind === 'error' && <p className="error">❌ {status.message}</p>}
+        {status.kind === 'error' && (
+          <>
+            <p className="error">{status.message}</p>
+            {status.detail !== status.message && (
+              <p className="muted small error-detail">{status.detail}</p>
+            )}
+          </>
+        )}
 
         {status.kind === 'done' && <Result outcome={status.outcome} />}
 
         {passkey && (
           <div>
             <button type="button" className="linkbtn" onClick={forgetPasskey}>
-              ↺ Use a different passkey
+              Use a different passkey
             </button>
           </div>
         )}
       </section>
 
       <footer className="small">
-        Pedagogical demo on Sepolia — passkeys (WebAuthn P-256) + counterfactual factory deployment.
+        A learning project on the Sepolia test network.{' '}
+        <a href={REPO_URL} target="_blank" rel="noreferrer">
+          Code and documentation on GitHub
+        </a>
       </footer>
     </main>
   );
@@ -253,7 +269,7 @@ function ConfigError({ missing }: { missing: string[] }) {
   return (
     <main className="app">
       <section className="card">
-        <h2>⚙️ Missing configuration</h2>
+        <h2>Missing configuration</h2>
         <p>
           Copy <code>frontend/.env.example</code> to <code>frontend/.env</code> and fill these in:
         </p>
