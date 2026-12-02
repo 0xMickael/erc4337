@@ -118,8 +118,8 @@ function AppMain() {
           <summary>How it works</summary>
           <ol>
             <li>
-              Your browser creates (or reuses) a <strong>passkey</strong> — a P-256 key held by your
-              device's authenticator. The private key never leaves the device.
+              Your browser creates (or reuses) a <strong>passkey</strong>, a P-256 key held by your
+              device or your passkey manager. This site never sees the private key.
             </li>
             <li>
               You <strong>sign</strong> a request with your biometrics; the account address is derived
