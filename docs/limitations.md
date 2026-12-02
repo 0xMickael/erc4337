@@ -7,10 +7,12 @@ been audited. The reasons behind each choice are in
 
 ## Bundler
 
-- **No gas estimation.** The front end sets fixed, generous limits: 2,000,000
-  gas for validation on first use, 500,000 afterwards, 300,000 for the call.
-  Unused gas is refunded, but an unusually expensive operation would fail. A
-  production bundler offers `eth_estimateUserOperationGas`.
+- **No gas estimation.** The front end sets fixed limits: 2,000,000 gas for
+  validation on first use, 500,000 afterwards, 300,000 for the call, and
+  fees of at most 30 gwei. Generous limits are not free: the EntryPoint
+  keeps 10% of the unused execution gas above 40,000 as a penalty. An
+  operation that needs more than its limits fails. A production bundler
+  offers `eth_estimateUserOperationGas`.
 - **No ERC-7562 rules.** A public bundler restricts what validation code may
   do, such as which opcodes and storage it may touch, so that an operation
   that passes simulation cannot fail later because the chain changed. This
@@ -34,10 +36,16 @@ been audited. The reasons behind each choice are in
 ## Contracts
 
 - **The paymaster pays for anything.** Anyone can spend its deposit by
-  sending operations ([D8]). On 2026-12-02 the v3 paymaster had 0.115 Sepolia
-  ETH left of the 0.15 deposited. A production paymaster would require a
+  sending operations ([D8]). A production paymaster would require a
   sponsor's signature, limit the calls it pays for, apply a quota, or charge
   the user in a token.
+- **The deposit runs out before it is empty.** The EntryPoint accepts an
+  operation only if the deposit covers all its gas limits at the maximum
+  fee. With the fixed 30 gwei, that is 2.8 million gas, or 0.084 ETH, for a
+  first use, and 1.2 million gas, or 0.036 ETH, afterwards. On 2026-12-02
+  the v3 paymaster had 0.111 Sepolia ETH left of the 0.15 deposited, so new
+  visitors will get `AA31` once it falls below 0.084, unless it is topped
+  up or the fees are lowered.
 - **No rotation, no recovery.** The owner, the signer and the public key are
   immutable in every version: losing the key, the answers or the passkey
   means losing the account. A production account would let a validated
@@ -54,12 +62,13 @@ been audited. The reasons behind each choice are in
 - **One browser, one account.** The page remembers its passkey in
   `localStorage` only ([D11]). Clearing the site's data or switching browser
   or device gives a new account, and there is no way to reach the old one
-  from the page.
+  from the page. The passkey is saved only after a successful run, so a
+  failed first use also leaves its passkey behind.
 - **Tied to one domain.** Passkeys belong to `erc4337.onrender.com`. Moving
   the site would leave every existing passkey, and its account, behind.
 - **Browser support.** Signing needs an authenticator: the device's own, a
-  phone or a security key. On iPhone and iPad the demo was tested in Safari
-  only. On iOS 26.2, `isUserVerifyingPlatformAuthenticatorAvailable()`
+  phone or a security key. On iPhone and iPad, the full flow was tested in
+  Safari only. On iOS 26.2, `isUserVerifyingPlatformAuthenticatorAvailable()`
   wrongly returned false in Chrome, Firefox and Edge, so the page now asks
   `getClientCapabilities()` first before showing its "no authenticator"
   hint. The hint never blocks the button.

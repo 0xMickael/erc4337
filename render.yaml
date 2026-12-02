@@ -29,7 +29,7 @@ services:
         value: "0x4337084d9e255ff0702461cf8895ce9e3b5ff108"
       - key: PAYMASTER_ADDRESS
         value: "0x93ba5Cec8f2E500FF54d007c98AE53eEd7a1d314"
-      # ── Frontend build-time vars (baked into the bundle; VITE_RPC_URL stays private) ──
+      # ── Frontend build-time vars (baked into the public bundle; VITE_RPC_URL is set in the dashboard to keep it out of git) ──
       - key: VITE_RPC_URL
         sync: false
       - key: VITE_BUNDLER_URL

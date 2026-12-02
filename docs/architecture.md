@@ -78,8 +78,9 @@ that freedom three times.
 The account never sends anything by itself; it only answers the EntryPoint.
 The Counter sees the account's address as `msg.sender`, not the bundler's
 or the visitor's. The EntryPoint validates every operation of a bundle
-before executing any, so the bundler knows before the costly part that
-every operation in it can pay.
+before executing any. If a validation fails on-chain, the whole `handleOps`
+reverts and the bundler pays for the gas used, which on first use includes
+deploying the account. This is why the bundler simulates first ([D9]).
 
 ## Who pays the gas
 
@@ -146,9 +147,10 @@ return WebAuthn.verify(bytes.concat(userOpHash), auth, i_pubKeyX, i_pubKeyY)
     ? SIG_VALIDATION_SUCCESS : SIG_VALIDATION_FAILED;
 ```
 
-- The challenge must match `userOpHash`, which binds the signature to this
-  operation. The user presence and user verification flags must be set, and
-  the P-256 signature must use the low `s` value.
+- The type must be `webauthn.get`, and the challenge must match
+  `userOpHash`, which binds the signature to this operation. The user
+  presence and user verification flags must be set, the backup flags must
+  be consistent, and the P-256 signature must use the low `s` value.
 - Origin and `rpIdHash` are not checked on-chain: OpenZeppelin leaves them
   to the authenticator and the browser.
 - P-256 verification uses the EIP-7951 precompile at `0x100` when it exists,
@@ -190,7 +192,8 @@ The paymaster holds a deposit at the EntryPoint; it never sends a
 transaction itself. `validatePaymasterUserOp` only checks that the caller is
 the EntryPoint and accepts everything, returning an empty context, so
 `postOp` is never called ([D8]). `deposit` lets anyone top the deposit up;
-`withdrawTo` is reserved to the owner, the deployer.
+`withdrawTo` is reserved to the owner set at deployment, the deployer for
+v3.
 
 `Counter` has no ERC-4337 role. It is the target that shows an operation can
 call another contract, and its `Incremented` event names the account as the
@@ -202,11 +205,11 @@ A Node and TypeScript server built on viem and Express.
 
 | File | Role |
 |---|---|
-| `loadEnv.ts`, `config.ts` | read `bundler/.env`; create the read client and the bundler's wallet client |
+| `loadEnv.ts`, `config.ts` | read `bundler/.env`, where variables already set win, such as those `make` exports from `contracts/.env`; create the read client and the bundler's wallet client |
 | `entryPoint.ts` | the EntryPoint ABI subset: `getUserOpHash`, `handleOps`, `balanceOf`, `getNonce` |
-| `userOp.ts` | the `PackedUserOperation` type, field packing, hex and bigint conversion, shape checks |
+| `userOp.ts` | the `PackedUserOperation` type, hex and bigint conversion, shape checks, and packing helpers used by the v1 client |
 | `handler.ts` | `eth_sendUserOperation`: check, hash, simulate, send, wait, one at a time |
-| `server.ts` | `POST /rpc`, CORS for local development, and the built front end on `GET /*` |
+| `server.ts` | `POST /rpc`, CORS open to every origin, and the built front end on `GET /*` |
 | `client/sendUserOp.ts` | the v1 command-line client (`make client`) |
 
 | Method | Behavior |
@@ -215,15 +218,18 @@ A Node and TypeScript server built on viem and Express.
 | `eth_supportedEntryPoints` | returns the configured EntryPoint |
 | `eth_chainId` | returns `0xaa36a7` (Sepolia) |
 
-The bundler holds one key, its own, which signs `handleOps` and receives the
-refunds. It never sees a visitor's key; in v3 it cannot even tell that a
-passkey signed the operation. Every send goes through an in-process queue,
-so only one `handleOps` is in flight at a time ([D10]).
+The bundler signs `handleOps` and receives the refunds with its own key.
+`OWNER_PRIVATE_KEY` in `.env.example` is only for the v1 command-line
+client. The bundler never sees a visitor's key; in v3 it cannot even tell
+that a passkey signed the operation. Every send goes through an in-process
+queue, so only one `handleOps` is in flight at a time ([D10]).
 
 The JSON fields are hex strings, because JSON has no big integers.
 `accountGasLimits`, `gasFees` and `paymasterAndData` pack several values
-into one field, and `userOp.ts` does the bit packing by hand. A mistake
-there does not crash: it produces an operation the EntryPoint rejects.
+into one field. The front end packs them by hand
+(`frontend/src/lib/userOp.ts`), and the bundler only converts the hex back.
+A packing mistake does not crash: it produces an operation the EntryPoint
+rejects.
 
 ## The front end
 
@@ -240,10 +246,12 @@ there does not crash: it produces an operation the EntryPoint rejects.
 
 - The first click creates the passkey, then signs: two prompts. Later
   clicks sign only: one prompt.
-- The `initCode` is included whenever the sender has no code, so a first
-  operation that failed is simply retried as a first operation.
-- The deploying operation gets a verification gas limit of 2,000,000,
-  against 500,000 afterwards. Gas limits are fixed, not estimated.
+- The `initCode` is included whenever the sender has no code. The page
+  saves the passkey only after a successful run, so if a first operation
+  fails, the next click creates a new passkey and a new account.
+- Gas limits and fees are fixed, not estimated: a verification limit of
+  2,000,000 for the deploying operation and 500,000 afterwards, and fees of
+  at most 30 gwei with a 2 gwei tip.
 - `webauthn.ts` reads `(x, y)` from the new credential's public key,
   converts the authenticator's DER signature to `(r, s)` and lowers `s`
   when needed, since authenticators may return the high value and
@@ -260,8 +268,9 @@ both the page and `POST /rpc`, on the same origin.
 
 - **Secrets**: `SEPOLIA_RPC_URL` and `BUNDLER_PRIVATE_KEY` are set in
   Render's dashboard, never in git.
-- **Public by design**: the `VITE_*` variables, including the front end's
-  read-only RPC URL, are built into the page.
+- **Public by design**: the `VITE_*` variables are built into the page.
+  `VITE_RPC_URL`, the front end's read-only RPC URL, is also set in the
+  dashboard to keep it out of git, but it still ends up in the page.
 - **Domain**: passkeys are bound to the site's domain,
   `erc4337.onrender.com`. On another domain, existing passkeys would not
   work and visitors would get new accounts.
@@ -292,7 +301,8 @@ is created by its first operation.
 | Paymaster | [`0x73B4f9E64A36a82bcCbAE8c44a098446c444C57D`](https://sepolia.etherscan.io/address/0x73B4f9E64A36a82bcCbAE8c44a098446c444C57D) |
 | Counter | [`0xb73D44DeaceAdCBf060A11c9f5A22AE9dccb5F1D`](https://sepolia.etherscan.io/address/0xb73D44DeaceAdCBf060A11c9f5A22AE9dccb5F1D) |
 
-**v1** (single owner).
+**v1** (single owner; deployed before `BaseAccount` existed, from the
+`v1.0.0` sources).
 
 | Contract | Address |
 |---|---|
@@ -323,7 +333,8 @@ some Sepolia ETH. Browsers treat `localhost` as secure, so passkeys work
 there too.
 
 To host it, create the service from `render.yaml`, put the new addresses in
-it, and set the secrets in Render's dashboard.
+it, and set `SEPOLIA_RPC_URL`, `BUNDLER_PRIVATE_KEY` and `VITE_RPC_URL` in
+Render's dashboard.
 
 [D2]: decisions.md#d2--the-canonical-entrypoint-not-my-own
 [D3]: decisions.md#d3--one-base-account-the-signature-check-as-a-hook

@@ -1,17 +1,17 @@
 # Design decisions
 
-Each decision, the alternatives considered and the reason. v1 was built in
-June 2026, v2 and v3 in July 2026. [architecture.md](architecture.md)
-describes how the result works.
+Each decision, the alternatives considered and the reason. The project
+started in April 2026; v1 was finished in June 2026, v2 and v3 in July
+2026. [architecture.md](architecture.md) describes how the result works.
 
 **Goals**: understand ERC-4337 by writing the account, the paymaster and the
-bundler myself; change only the way the account checks a signature from one
-version to the next; give visitors a demo they can use with no wallet and no
-ETH.
+bundler myself; keep the account lifecycle the same and change how the
+account checks a signature from one version to the next; give visitors a
+demo they can use with no wallet and no ETH.
 
 **Non-goals**: a production bundler (shared mempool, ERC-7562 rules, several
 operations per transaction), a paymaster policy, account recovery, mainnet.
-[limitations.md](limitations.md) lists what each of these would take.
+[limitations.md](limitations.md) describes what the first three would take.
 
 ## D1 — No account abstraction SDK
 
@@ -28,8 +28,8 @@ back.
 ## D2 — The canonical EntryPoint, not my own
 
 Accounts talk to the EntryPoint v0.8 already deployed on Sepolia at
-`0x4337084d9e255ff0702461cf8895ce9e3b5ff108`, the contract every bundler and
-account on the network trusts. `IEntryPoint.sol` declares only the functions
+`0x4337084d9e255ff0702461cf8895ce9e3b5ff108`, the contract every v0.8
+bundler and account on the network uses. `IEntryPoint.sol` declares only the functions
 this project calls. The fork tests run against the real contract.
 
 *Rejected:* a local copy of the EntryPoint. Testing my account against my
@@ -57,10 +57,9 @@ the `personal_sign` convention, so a standard `signMessage` call produces the
 signature, in viem as in a browser wallet. Since v0.8, where `userOpHash` is
 itself an EIP-712 hash, eth-infinitism's reference `SimpleAccount` checks
 the signature over it directly. Both conventions are valid as long as the
-client and the
-contract apply the same one; when they do not, every operation fails with
-`AA24 signature error`. v3 is not concerned: WebAuthn has its own format
-([D6]).
+client and the contract apply the same one; when they do not, every
+operation fails with `AA24 signature error`. v3 is not concerned: WebAuthn
+has its own format ([D6]).
 
 ## D5 — v2: a key derived from answers to secret questions
 
@@ -85,8 +84,8 @@ operation.
 ## D6 — v3: OpenZeppelin's WebAuthn and P256 libraries
 
 `PasskeyAccount` stores the passkey's public key `(x, y)` and hands the
-signature to `WebAuthn.verify`, which checks the challenge, the user
-presence and user verification flags, and the P-256 signature. P256 uses the
+signature to `WebAuthn.verify`, which checks the type of the assertion, the
+challenge, the authenticator's flags and the P-256 signature. P256 uses the
 EIP-7951 precompile at `0x100` where it exists, as on Sepolia, and a Solidity
 implementation elsewhere, so the same contract runs in local tests. The
 front end asks for user verification (`userVerification: 'required'`), and
@@ -104,12 +103,15 @@ through a `POST /deploy` endpoint holding a deployer key. In v3,
 `AccountFactory.getAddress(x, y, salt)` gives the address before the account
 exists, and the first UserOperation carries an `initCode` that makes the
 EntryPoint call `createAccount` just before validation. The server no longer
-deploys anything, and the bundler's key is the only key it holds.
+deploys anything, and the only key it needs is the bundler's own.
 
 - `createAccount` is idempotent: if the account already exists, it returns
   it instead of failing.
-- The factory is public, with no check on the caller, like eth-infinitism's
-  `SimpleAccountFactory`.
+- The factory is public, with no check on the caller. eth-infinitism's
+  `SimpleAccountFactory` did the same up to v0.7; its v0.8 version accepts
+  calls only from the EntryPoint's `SenderCreator`. Without that check,
+  anyone can deploy the account of any public key at their own expense,
+  and the account still obeys only that passkey.
 - The public key is a constructor argument, so it is part of the CREATE2
   init code: the address is a function of the passkey.
 
@@ -127,9 +129,9 @@ use the demo.
 
 The cost is that anyone can spend the paymaster's deposit by sending
 operations. On a test network that is an accepted risk, and anyone can top
-the deposit up through `deposit()`. A real paymaster would require a signature from a
-sponsoring server, restrict the calls it pays for, apply a quota, or charge
-the user in a token during `postOp`.
+the deposit up through `deposit()`. A real paymaster would require a
+signature from a sponsoring server, restrict the calls it pays for, apply a
+quota, or charge the user in a token during `postOp`.
 
 ## D9 — The bundler simulates every operation before sending it
 
